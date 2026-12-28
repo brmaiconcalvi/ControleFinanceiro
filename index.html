@@ -26,7 +26,8 @@ header{background:var(--card);border-bottom:1px solid var(--border);position:sti
 .tabs{max-width:1180px;margin:0 auto;padding:0 16px;display:flex;gap:4px;overflow-x:auto}
 .tab{border:none;background:none;padding:10px 14px;cursor:pointer;color:var(--muted);border-bottom:3px solid transparent;font-weight:600;white-space:nowrap}
 .tab.active{color:var(--primary);border-bottom-color:var(--primary)}
-main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
+main{max-width:1180px;margin:0 auto;padding:18px 16px 30px}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:0 16px 30px}
 .btn{border:1px solid var(--border);background:var(--card);padding:7px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:var(--primary)}
 .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
@@ -190,6 +191,7 @@ svg text{fill:var(--muted);font-size:11px}
  </nav>
 </header>
 <main id="main" aria-live="polite"></main>
+<footer id="appVer"></footer>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 <div id="dlgEntry" class="uim" hidden>
  <div class="uim-box wide" id="formEntry" role="dialog" aria-modal="true" aria-labelledby="entTitle">
@@ -247,8 +249,9 @@ svg text{fill:var(--muted);font-size:11px}
 <script>
 (function(){
 'use strict';
+var APP_VERSION='2027.2';
 var KEY='controlePagamentos.v1';
-var MIN_Y=2027; // início do controle
+var MIN_Y=2027; // início do controle (meses/lançamentos); empréstimos aceitam qualquer data
 var MES=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 var MESL=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 var ALL=[1,2,3,4,5,6,7,8,9,10,11,12];
@@ -301,12 +304,12 @@ function migrate(){
   if(c&&e.status!=='pago'&&ymIdx(e.year,e.month)>=T&&typeof c.dueDay==='number')e.dueDay=c.dueDay;});
  state.version=2;
 }
+// Remove apenas meses/lançamentos/receitas/saldos anteriores ao início do controle.
+// Empréstimos NÃO são filtrados por data (um empréstimo feito antes de 2027 continua válido).
 function purgeOld(){
  state.entries=state.entries.filter(function(e){return e.year>=MIN_Y;});
  state.incomes=state.incomes.filter(function(i){return i.year>=MIN_Y;});
  Object.keys(state.generated).forEach(function(k){if(+k.split('-')[0]<MIN_Y)delete state.generated[k];});
- Object.keys(state.invBalances||{}).forEach(function(id){var b=state.invBalances[id];Object.keys(b).forEach(function(k){if(+k.split('-')[0]<MIN_Y)delete b[k];});});
- state.loanTx=state.loanTx.filter(function(t){return (t.date||'')>=MIN_Y+'-01-01';});
  state.categories.forEach(function(c){
   if(c.startY&&c.startY<MIN_Y&&c.endMode!=='count'){c.startY=MIN_Y;c.startM=1;}
   if(c.hist&&c.hist.length){var T=MIN_Y*12;var base=null;c.hist.forEach(function(x){if(x.ym<=T)base=x;});
@@ -1007,187 +1010,144 @@ function applyTheme(){
  var btn=document.getElementById('themeBtn');btn.textContent=t==='auto'?'◐ Auto':(t==='dark'?'☾ Escuro':'☀ Claro');
 }
 if(mq&&mq.addEventListener)mq.addEventListener('change',applyTheme);
-/* ---------- Sincronização com o OneDrive pessoal (Microsoft Graph, pasta do app) ---------- */
-var SYNC_KEY=KEY+'.sync',TOK_KEY=KEY+'.tok',PKCE_KEY=KEY+'.pkce',AUTO_KEY=KEY+'.auto';
-var SYNC_FILE='financas-dados.json';
-var AUTH_URL='https://login.microsoftonline.com/consumers/oauth2/v2.0/';
-var SCOPES='Files.ReadWrite.AppFolder offline_access openid profile';
-var ITEM_URL='https://graph.microsoft.com/v1.0/me/drive/special/approot:/'+SYNC_FILE;
-function lsGet(k){try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}}
-function lsSet(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
-function ssGet(k){try{return sessionStorage.getItem(k);}catch(e){return null;}}
-function ssSet(k,v){try{if(v==null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);}catch(e){}}
-var sync=Object.assign({clientId:'',etag:null,dirty:false,last:null,user:'',linked:false,fresh:false},lsGet(SYNC_KEY)||{});
-if(freshLocal){sync.fresh=true;sync.etag=null;sync.dirty=false;}
-var syncSt={mode:'off',msg:''},pushTimer=null,pushing=false,pushAgain=false,saveSeq=0;
-function syncStore(){lsSet(SYNC_KEY,sync);}
-syncStore();
-function redirectUri(){return location.origin+location.pathname.replace(/index\.html$/,'');}
-function canSync(){return location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1';}
-function hasToken(){var t=lsGet(TOK_KEY);return !!(t&&(t.at||t.rt));}
-function b64url(bytes){var s='',a=new Uint8Array(bytes);for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function rnd(n){var a=new Uint8Array(n);crypto.getRandomValues(a);return b64url(a);}
-async function login(silent){
- if(!sync.clientId){openSync();return;}
- var ver=rnd(48),st=rnd(16),ch=b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ver)));
- ssSet(PKCE_KEY,JSON.stringify({ver:ver,st:st,silent:!!silent}));
- var p={client_id:sync.clientId,response_type:'code',redirect_uri:redirectUri(),response_mode:'query',scope:SCOPES,code_challenge:ch,code_challenge_method:'S256',state:st,prompt:silent?'none':'select_account'};
- location.href=AUTH_URL+'authorize?'+new URLSearchParams(p).toString();
+/* ---------- Sincronização OneDrive (Microsoft Graph, OAuth2 PKCE, pasta do aplicativo) ---------- */
+var SK=KEY+'.sync',FILE='financas-dados.json';
+var AUTH='https://login.microsoftonline.com/consumers/oauth2/v2.0';
+var SCOPES='Files.ReadWrite.AppFolder offline_access User.Read';
+var GRAPH='https://graph.microsoft.com/v1.0/me/drive/special/approot:/'+FILE;
+var GUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var sy;try{sy=JSON.parse(localStorage.getItem(SK))||{};}catch(e){sy={};}
+/* recupera o Client ID salvo por versões anteriores, se existir */
+if(!sy.clientId){try{for(var li=0;li<localStorage.length;li++){var lk=localStorage.key(li),lv=localStorage.getItem(lk)||'';
+ if(GUID.test(lv.trim())&&/client/i.test(lk)){sy.clientId=lv.trim();break;}
+ try{var lo=JSON.parse(lv);if(lo&&typeof lo==='object'&&GUID.test(lo.clientId||'')){sy.clientId=lo.clientId;if(!sy.refresh&&lo.refresh)sy.refresh=lo.refresh;break;}}catch(e2){}
+}}catch(e){}}
+var syncState={status:'off',msg:'Não conectado',busy:false},pushTimer=null,suppress=false;
+function sySave(){try{localStorage.setItem(SK,JSON.stringify(sy));}catch(e){}}
+function hasToken(){return !!(sy.clientId&&(sy.refresh||sy.access));}
+function redirectUri(){return location.origin+location.pathname;}
+function setSync(status,msg){syncState.status=status;syncState.msg=msg;
+ var b=document.getElementById('syncBtn');b.className='btn sm sync-btn s-'+({ok:'ok',warn:'warn',err:'err',busy:'busy'}[status]||'off');
+ b.textContent=status==='busy'?'⟳ Sincronizando…':status==='ok'?'☁ Sincronizado':status==='err'?'☁ Erro de sincronização':status==='warn'?'☁ Pendente':'☁ Sincronização';
+ b.title=msg;if(!document.getElementById('dlgSync').hidden)renderSyncDlg();}
+function b64url(buf){var s='',a=new Uint8Array(buf);for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function randStr(n){var a=new Uint8Array(n);crypto.getRandomValues(a);return b64url(a);}
+function connect(){
+ if(!GUID.test(sy.clientId||'')){uiAlert('Informe um ID do aplicativo (Client ID) válido.');return;}
+ if(location.protocol!=='https:'&&location.hostname!=='localhost'){uiAlert('A sincronização exige o app aberto pelo endereço publicado (https://…).');return;}
+ var ver=randStr(48),st=randStr(16);
+ crypto.subtle.digest('SHA-256',new TextEncoder().encode(ver)).then(function(h){
+  sessionStorage.setItem(SK+'.pkce',JSON.stringify({ver:ver,st:st}));
+  location.href=AUTH+'/authorize?'+new URLSearchParams({client_id:sy.clientId,response_type:'code',redirect_uri:redirectUri(),scope:SCOPES,state:st,code_challenge:b64url(h),code_challenge_method:'S256',prompt:'select_account'}).toString();
+ });
 }
-async function tokenReq(params){
- var r=await fetch(AUTH_URL+'token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(Object.assign({client_id:sync.clientId,scope:SCOPES},params)).toString()});
- var j=await r.json().catch(function(){return {};});
- if(!r.ok)throw new Error(j.error_description||j.error||('HTTP '+r.status));
- lsSet(TOK_KEY,{at:j.access_token,rt:j.refresh_token||null,exp:Date.now()+((j.expires_in||3600)-120)*1000});
- if(j.id_token){try{var pl=JSON.parse(decodeURIComponent(escape(atob(j.id_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))));sync.user=pl.email||pl.preferred_username||pl.name||sync.user;}catch(e){}}
- sync.linked=true;syncStore();
+function tokenReq(params){
+ params.client_id=sy.clientId;params.scope=SCOPES;
+ return fetch(AUTH+'/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params).toString()})
+  .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error_description||j.error||('HTTP '+r.status));return j;});})
+  .then(function(j){sy.access=j.access_token;sy.exp=Date.now()+(j.expires_in-120)*1000;if(j.refresh_token)sy.refresh=j.refresh_token;sySave();return sy.access;});
 }
-async function handleRedirect(){
- var u=new URL(location.href),code=u.searchParams.get('code'),err=u.searchParams.get('error'),st=u.searchParams.get('state');
- if(!code&&!err)return;
- history.replaceState(null,'',redirectUri()+location.hash);
- var pk=null;try{pk=JSON.parse(ssGet(PKCE_KEY)||'null');}catch(e){}ssSet(PKCE_KEY,null);
- if(err){
-  if(pk&&pk.silent)return;
-  if(err!=='access_denied')uiAlert('Não foi possível entrar: '+(u.searchParams.get('error_description')||err));
-  return;
- }
- if(!pk||pk.st!==st){uiAlert('O login não pôde ser validado (verificação de segurança). Tente entrar novamente.');return;}
- await tokenReq({grant_type:'authorization_code',code:code,redirect_uri:redirectUri(),code_verifier:pk.ver});
+function getToken(){
+ if(sy.access&&sy.exp>Date.now())return Promise.resolve(sy.access);
+ if(!sy.refresh)return Promise.reject(new Error('RELOGIN'));
+ return tokenReq({grant_type:'refresh_token',refresh_token:sy.refresh}).catch(function(e){sy.access=null;sy.refresh=null;sySave();throw new Error('RELOGIN');});
 }
-async function getToken(){
- var t=lsGet(TOK_KEY);if(!t)return null;
- if(t.at&&Date.now()<t.exp)return t.at;
- if(t.rt){try{await tokenReq({grant_type:'refresh_token',refresh_token:t.rt});return lsGet(TOK_KEY).at;}catch(e){}}
- lsSet(TOK_KEY,null);return null;
+function gfetch(url,opt,retry){
+ return getToken().then(function(t){opt=opt||{};opt.headers=Object.assign({},opt.headers||{},{Authorization:'Bearer '+t});
+  return fetch(url,opt).then(function(r){if(r.status===401&&!retry){sy.access=null;return gfetch(url,opt,true);}return r;});});
 }
-async function gfetch(url,opt){
- var at=await getToken();if(!at){var e=new Error('Sessão expirada');e.login=true;throw e;}
- opt=opt||{};opt.headers=Object.assign({Authorization:'Bearer '+at},opt.headers||{});
- var r=await fetch(url,opt);
- if(r.status===401){lsSet(TOK_KEY,null);var e2=new Error('Sessão expirada');e2.login=true;throw e2;}
- return r;
+function adopt(remote,eTag){
+ if(!valid(remote))throw new Error('Arquivo do OneDrive com estrutura inválida.');
+ var theme=state.settings&&state.settings.theme;
+ state=remote;if(!state.settings)state.settings={theme:theme||'auto'};
+ fixLoans();migrate();purgeOld();
+ suppress=true;save();suppress=false;
+ sy.eTag=eTag;sy.dirty=false;sy.lastSync=Date.now();sySave();applyTheme();render();
 }
-async function remoteMeta(){
- var r=await gfetch(ITEM_URL);
- if(r.status===404)return null;
- if(!r.ok)throw new Error('OneDrive respondeu '+r.status);
- return r.json();
+function push(force){
+ if(!hasToken())return Promise.resolve();
+ clearTimeout(pushTimer);pushTimer=null;syncState.busy=true;setSync('busy','Enviando ao OneDrive…');
+ var h={'Content-Type':'application/json'};if(sy.eTag&&!force)h['If-Match']=sy.eTag;
+ var body=JSON.stringify(state);
+ return gfetch(GRAPH+':/content',{method:'PUT',headers:h,body:body}).then(function(r){
+  if(r.status===412){syncState.busy=false;return conflict();}
+  if(!r.ok)return r.text().then(function(t){throw new Error('HTTP '+r.status+' '+t.slice(0,160));});
+  return r.json().then(function(j){
+   if(JSON.stringify(state)!==body){sy.eTag=j.eTag;sySave();syncState.busy=false;return push();}
+   sy.eTag=j.eTag;sy.dirty=false;sy.lastSync=Date.now();sySave();syncState.busy=false;setSync('ok','Sincronizado em '+new Date().toLocaleString('pt-BR'));});
+ }).catch(syncErr);
 }
-async function adopt(m){
- var url=m['@microsoft.graph.downloadUrl'],r;
- r=url?await fetch(url):await gfetch(ITEM_URL+':/content');
- if(!r.ok)throw new Error('Falha ao baixar os dados ('+r.status+')');
- var obj=await r.json();if(!valid(obj))throw new Error('O arquivo do OneDrive não tem um formato válido.');
- state=obj;if(!state.settings)state.settings={theme:'auto'};fixLoans();migrate();purgeOld();
- try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}
- sync.etag=m.eTag;sync.dirty=false;sync.fresh=false;sync.last=Date.now();syncStore();
- applyTheme();render();setSync(sync.dirty?'pending':'ok');
+function pull(){
+ if(!hasToken()){setSync('off','Não conectado');return Promise.resolve();}
+ if(syncState.busy)return Promise.resolve();
+ syncState.busy=true;setSync('busy','Verificando o OneDrive…');
+ return gfetch(GRAPH+'?$select=eTag,size,lastModifiedDateTime').then(function(r){
+  if(r.status===404){syncState.busy=false;sy.eTag=null;return push(true);}
+  if(!r.ok)return r.text().then(function(t){throw new Error('HTTP '+r.status+' '+t.slice(0,160));});
+  return r.json().then(function(meta){
+   if(meta.eTag===sy.eTag){syncState.busy=false;if(sy.dirty)return push();setSync('ok','Sincronizado (sem alterações no OneDrive)');return;}
+   return gfetch(GRAPH+':/content').then(function(r2){if(!r2.ok)throw new Error('HTTP '+r2.status);return r2.json();}).then(function(remote){
+    syncState.busy=false;
+    if(sy.dirty&&sy.eTag)return conflict(remote,meta.eTag);
+    if(!sy.eTag&&!freshLocal&&JSON.stringify(remote)!==JSON.stringify(state))return conflict(remote,meta.eTag);
+    adopt(remote,meta.eTag);setSync('ok','Dados atualizados a partir do OneDrive');
+   });
+  });
+ }).catch(syncErr);
 }
-async function push(force){
- if(pushing){pushAgain=true;return;}
- pushing=true;setSync('saving');var seq=saveSeq;
- try{
-  var h={'Content-Type':'application/json'};
-  if(!force){if(sync.etag)h['If-Match']=sync.etag;else h['If-None-Match']='*';}
-  var r=await gfetch(ITEM_URL+':/content',{method:'PUT',headers:h,body:JSON.stringify(state)});
-  if(r.status===412||r.status===409){pushing=false;var m=await remoteMeta();conflict(m);return;}
-  if(!r.ok)throw new Error('OneDrive respondeu '+r.status);
-  var j=await r.json();sync.etag=j.eTag;sync.last=Date.now();sync.fresh=false;
-  if(seq===saveSeq)sync.dirty=false;syncStore();setSync(sync.dirty?'pending':'ok');
- }catch(e){syncFail(e);}
- pushing=false;
- if(pushAgain||(sync.dirty&&seq!==saveSeq)){pushAgain=false;schedulePush(400);}
+function conflict(remote,eTag){
+ var go=function(rem,et){uiChoice('Há alterações neste aparelho e também no OneDrive (feitas em outro aparelho).\n\nQual versão deseja manter? A outra será substituída.\nDica: exporte um backup antes, se estiver em dúvida.','Manter a do OneDrive','Manter a deste aparelho',
+  function(){adopt(rem,et);setSync('ok','Versão do OneDrive mantida');},
+  function(){sy.eTag=et;sySave();push(true);});setSync('warn','Conflito: escolha qual versão manter');};
+ if(remote){go(remote,eTag);return;}
+ return gfetch(GRAPH+'?$select=eTag').then(function(r){return r.json();}).then(function(meta){
+  return gfetch(GRAPH+':/content').then(function(r){return r.json();}).then(function(rem){go(rem,meta.eTag);});}).catch(syncErr);
 }
-function conflict(m){
- if(!m){push(true);return;}
- setSync('conflict');
- uiChoice('Os dados foram alterados em outro aparelho e também neste, desde a última sincronização.\n\nQual versão você quer manter? A outra será substituída.','Usar a do OneDrive','Manter a deste aparelho',
-  function(){adopt(m).catch(syncFail);},
-  function(){sync.etag=m.eTag;syncStore();push(true);});
-}
-async function pull(){
- if(pushing||!hasToken())return;
- setSync('saving','Verificando o OneDrive…');
- try{
-  var m=await remoteMeta();
-  if(!m){await push(true);return;}
-  if(m.eTag===sync.etag){if(sync.dirty)await push();else setSync('ok');return;}
-  if(!sync.dirty||sync.fresh){await adopt(m);return;}
-  if(!sync.etag){
-   setSync('conflict');
-   uiChoice('Já existem dados salvos no seu OneDrive.\n\nUsar os dados do OneDrive (recomendado ao conectar um aparelho novo) ou substituí-los pelos dados deste aparelho?','Usar os do OneDrive','Usar os deste aparelho',
-    function(){adopt(m).catch(syncFail);},function(){sync.etag=m.eTag;syncStore();push(true);});
-   return;}
-  conflict(m);
- }catch(e){syncFail(e);}
-}
-function syncFail(e){
- if(e&&e.login){setSync('login');return;}
- if(!navigator.onLine||(e&&e.name==='TypeError')){setSync('offline');return;}
- setSync('error',e&&e.message||String(e));
-}
-function schedulePush(ms){if(!hasToken()||!canSync())return;clearTimeout(pushTimer);pushTimer=setTimeout(function(){pushTimer=null;push();},ms||1500);}
+function syncErr(e){syncState.busy=false;
+ if(e&&e.message==='RELOGIN'){setSync('warn','Sessão expirada: clique em ☁ e em "Conectar" novamente. As alterações ficam salvas neste aparelho e serão enviadas ao reconectar.');return;}
+ setSync(navigator.onLine===false?'warn':'err',(navigator.onLine===false?'Sem internet — alterações salvas neste aparelho. ':'Erro: ')+(e&&e.message||e));}
 function onSave(){
- if(inEnsure)return; // meses gerados automaticamente não contam como alteração
- saveSeq++;sync.dirty=true;sync.fresh=false;syncStore();
- if(hasToken()&&canSync()){setSync('pending');schedulePush();}
+ if(suppress)return;
+ sy.dirty=true;sySave();
+ if(!hasToken())return;
+ setSync('warn','Alterações aguardando envio…');
+ clearTimeout(pushTimer);pushTimer=setTimeout(function tick(){if(syncState.busy){pushTimer=setTimeout(tick,1500);return;}push();},1500);
 }
-var SYNC_LBL={local:['☁ Arquivo local',''],off:['☁ Configurar sincronização',''],login:['☁ Entrar no OneDrive','s-warn'],ok:['☁ Sincronizado','s-ok'],saving:['⟳ Sincronizando…','s-busy'],pending:['⟳ Alterações pendentes','s-busy'],offline:['⚠ Offline — salvo no aparelho','s-warn'],conflict:['⚠ Conflito de versões','s-warn'],error:['⚠ Erro de sincronização','s-err']};
-function setSync(mode,msg){syncSt={mode:mode,msg:msg||''};updBtn();if(!document.getElementById('dlgSync').hidden)renderSyncPanel();}
-function fmtTime(t){if(!t)return '—';var d=new Date(t);return d.toLocaleDateString('pt-BR')+' às '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});}
-function updBtn(){
- var b=document.getElementById('syncBtn'),mode=canSync()?syncSt.mode:'local',l=SYNC_LBL[mode]||SYNC_LBL.off;
- b.textContent=l[0];b.className='btn sm sync-btn '+l[1];
- b.title=mode==='ok'?'Última sincronização: '+fmtTime(sync.last):(syncSt.msg||'Sincronização com o OneDrive');
+function renderSyncDlg(){
+ var b=document.getElementById('syncBody'),con=hasToken();
+ b.innerHTML='<div class="muted" style="font-size:13px">Status: <b>'+esc(syncState.msg)+'</b>'+(sy.lastSync?'<br>Última sincronização: '+new Date(sy.lastSync).toLocaleString('pt-BR'):'')+'</div>'+
+  '<label>ID do aplicativo (Client ID)<input class="inp" id="syncCid" value="'+esc(sy.clientId||'')+'" placeholder="00000000-0000-0000-0000-000000000000"></label>'+
+  '<div class="muted" style="font-size:12.5px">URI de redirecionamento cadastrado no Entra (SPA): <b>'+esc(redirectUri())+'</b></div>'+
+  '<div class="actions" style="justify-content:flex-start;flex-wrap:wrap">'+
+  (con?'<button class="btn primary" type="button" data-act="sync-now">⟳ Sincronizar agora</button><button class="btn" type="button" data-act="sync-connect">Reconectar</button><button class="btn" type="button" data-act="sync-off">Desconectar</button>'
+      :'<button class="btn primary" type="button" data-act="sync-connect">Conectar ao OneDrive</button>')+'</div>'+
+  '<div class="muted" style="font-size:12px">Arquivo: OneDrive › Aplicativos › (nome do app) › '+FILE+' · Versão do app '+APP_VERSION+'</div>';
 }
-function renderSyncPanel(){
- var h='',mode=syncSt.mode,l=SYNC_LBL[mode]||SYNC_LBL.off,logged=hasToken();
- if(!canSync()){
-  h+='<div class="sstat s-warn">Este arquivo está aberto direto do computador ('+esc(location.protocol)+'). A sincronização com o OneDrive só funciona quando o app é aberto pelo endereço publicado (https://…).</div>';
-  h+='<p class="small muted" style="margin:0">Publique o app seguindo o roteiro e abra-o pelo endereço do GitHub Pages. Enquanto isso, os dados continuam salvos neste navegador.</p>';
-  document.getElementById('syncBody').innerHTML=h;return;
- }
- h+='<div class="sstat '+l[1]+'"><b>'+l[0]+'</b>'+(syncSt.msg?'<br><span class="small">'+esc(syncSt.msg)+'</span>':'')+'<br><span class="small">Última sincronização: '+fmtTime(sync.last)+'</span></div>';
- h+='<div class="sbox"><h4>1. ID do aplicativo (Client ID)</h4><div class="small muted">Copie do cadastro do app no portal Microsoft Entra (página “Visão geral”).</div><div class="srow"><input class="inp" id="syncClient" value="'+esc(sync.clientId)+'" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" autocomplete="off"><button class="btn sm" type="button" data-act="sync-saveid">Salvar</button></div></div>';
- h+='<div class="sbox"><h4>2. URI de redirecionamento</h4><div class="small muted">Cadastre exatamente este endereço como plataforma “Aplicativo de página única (SPA)”.</div><div class="srow"><input class="inp" id="syncRedir" value="'+esc(redirectUri())+'" readonly><button class="btn sm" type="button" data-act="sync-copy">Copiar</button></div></div>';
- h+='<div class="sbox"><h4>3. Conta Microsoft pessoal</h4>';
- if(logged)h+='<div>Conectado'+(sync.user?' como <b>'+esc(sync.user)+'</b>':'')+'.</div><div class="small muted">Arquivo: OneDrive › Aplicativos › (nome do app) › '+SYNC_FILE+'</div><div class="actions" style="justify-content:flex-start"><button class="btn sm primary" type="button" data-act="sync-now">⟳ Sincronizar agora</button><button class="btn sm danger" type="button" data-act="sync-logout">Sair</button></div>';
- else h+='<div class="small muted">Entre com a conta pessoal (Outlook/Hotmail) para salvar e ler os dados do seu OneDrive.</div><div class="actions" style="justify-content:flex-start"><button class="btn sm primary" type="button" data-act="sync-login"'+(sync.clientId?'':' disabled')+'>Entrar com a conta Microsoft</button></div>';
- h+='</div>';
- document.getElementById('syncBody').innerHTML=h;
-}
-function openSync(){renderSyncPanel();show(document.getElementById('dlgSync'));}
 function syncAction(a){
- if(a==='sync-open')openSync();
- else if(a==='sync-saveid'){
-  var v=document.getElementById('syncClient').value.trim();
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)){uiAlert('O ID do aplicativo deve ter o formato 00000000-0000-0000-0000-000000000000.');return;}
-  if(v!==sync.clientId){sync.clientId=v;sync.etag=null;sync.linked=false;sync.user='';lsSet(TOK_KEY,null);syncStore();}
-  setSync('login','ID salvo. Agora clique em “Entrar com a conta Microsoft”.');
- }
- else if(a==='sync-copy'){var inp=document.getElementById('syncRedir'),txt=inp.value;
-  var done=function(){uiAlert('Endereço copiado:\n'+txt);};
-  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,function(){inp.select();document.execCommand('copy');done();});
-  else{inp.select();document.execCommand('copy');done();}}
- else if(a==='sync-login'){login(false).catch(function(e){uiAlert('Não foi possível iniciar o login: '+e.message);});}
- else if(a==='sync-now'){pull();}
- else if(a==='sync-logout'){uiConfirm('Desconectar este aparelho do OneDrive? Os dados continuam salvos aqui e no OneDrive.','Sair',function(){lsSet(TOK_KEY,null);sync.linked=false;sync.user='';syncStore();setSync('login');});}
+ var inp=document.getElementById('syncCid');
+ if(inp){var v=inp.value.trim();if(v!==(sy.clientId||'')){sy.clientId=v;sy.access=null;sy.refresh=null;sySave();}}
+ if(a==='sync-open'){renderSyncDlg();show(document.getElementById('dlgSync'));}
+ else if(a==='sync-connect')connect();
+ else if(a==='sync-now'){if(sy.dirty)push();else pull();}
+ else if(a==='sync-off')uiConfirm('Desconectar deste aparelho? Os dados continuam salvos aqui e no OneDrive.','Desconectar',function(){sy.access=null;sy.refresh=null;sy.eTag=null;sySave();setSync('off','Não conectado');});
 }
-async function initSync(){
- updBtn();
- if(!canSync())return;
- window.addEventListener('online',function(){if(hasToken())pull();});
- document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&hasToken()&&!pushing&&!pushTimer)pull();});
- window.addEventListener('beforeunload',function(ev){if(pushTimer||pushing){ev.preventDefault();ev.returnValue='';}});
- try{await handleRedirect();}catch(e){uiAlert('Não foi possível concluir o login: '+e.message);}
- var t=null;try{t=await getToken();}catch(e){}
- if(t){ssSet(AUTO_KEY,null);await pull();return;}
- if(sync.linked&&sync.clientId&&!ssGet(AUTO_KEY)){ssSet(AUTO_KEY,'1');setSync('saving','Reconectando…');login(true).catch(function(){setSync('login');});return;}
- setSync(sync.clientId?'login':'off');
+function handleRedirect(){
+ var p=new URLSearchParams(location.search);if(!p.get('code')&&!p.get('error'))return Promise.resolve(false);
+ history.replaceState(null,'',redirectUri());
+ if(p.get('error')){uiAlert('Login não concluído: '+(p.get('error_description')||p.get('error')));return Promise.resolve(false);}
+ var pk;try{pk=JSON.parse(sessionStorage.getItem(SK+'.pkce'));}catch(e){}
+ sessionStorage.removeItem(SK+'.pkce');
+ if(!pk||pk.st!==p.get('state')){uiAlert('Falha de segurança no retorno do login. Tente conectar novamente.');return Promise.resolve(false);}
+ setSync('busy','Concluindo login…');
+ return tokenReq({grant_type:'authorization_code',code:p.get('code'),redirect_uri:redirectUri(),code_verifier:pk.ver}).then(function(){return true;}).catch(function(e){setSync('err','Erro no login: '+e.message);return false;});
 }
-applyTheme();render();initSync();
-window.__app={state:function(){return state;},monthSummary:monthSummary,yearData:yearData,parseBR:parseBR,sync:function(){return {sync:sync,st:syncSt};}};
+window.addEventListener('beforeunload',function(ev){if(pushTimer||syncState.busy){ev.preventDefault();ev.returnValue='';}});
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&hasToken()&&!pushTimer)pull();});
+window.addEventListener('online',function(){if(hasToken())(sy.dirty?push():pull());});
+/* ---------- Init ---------- */
+document.getElementById('appVer').textContent='Controle Financeiro · versão '+APP_VERSION;
+applyTheme();render();
+handleRedirect().then(function(){if(hasToken())pull();else setSync('off',sy.clientId?'Não conectado — clique em ☁ para conectar':'Não conectado');});
 })();
 </script>
 </body>

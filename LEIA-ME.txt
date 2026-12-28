@@ -1,49 +1,11 @@
-CONTROLE DE PAGAMENTOS – VERSÃO COM SINCRONIZAÇÃO NO ONEDRIVE PESSOAL
-=====================================================================
+CONTROLE FINANCEIRO - versão 2027.2
 
-Arquivos desta pasta (todos devem ser publicados juntos):
-  index.html      -> o aplicativo
-  manifest.json   -> permite "instalar" o app no celular (ícone na tela inicial)
-  icon-192.png / icon-512.png -> ícones do app
+O que mudou
+- Corrigido: os lançamentos de Empréstimos com data anterior a 2027 eram apagados ao recarregar a página. Agora empréstimos e saldos de investimentos são mantidos com qualquer data.
+- Sincronização com o OneDrive revisada: envio automático 1,5 s após cada alteração, aviso antes de fechar a página se houver envio pendente e escolha de versão em caso de conflito.
 
-ETAPA 1 – PUBLICAR NO GITHUB PAGES
- 1. Crie uma conta gratuita em https://github.com
- 2. Clique em "+" > "New repository". Nome: financas  | Público | Create repository
- 3. Clique em "uploading an existing file", arraste os 4 arquivos e clique em "Commit changes"
- 4. Settings > Pages > Source: "Deploy from a branch" > Branch: main / (root) > Save
- 5. Aguarde 1–2 minutos. Endereço: https://SEU-USUARIO.github.io/financas/
-
-ETAPA 2 – CADASTRAR O APP NA SUA CONTA MICROSOFT PESSOAL
- 1. Acesse https://entra.microsoft.com com a conta pessoal (Outlook/Hotmail)
-    * Se aparecer aviso de que é preciso um diretório/assinatura, faça a inscrição
-      gratuita do Azure indicada na própria tela e volte a este passo.
- 2. Aplicativos > Registros de aplicativo > Novo registro
-    - Nome: Financas Pessoais   (vira a pasta OneDrive > Aplicativos > Financas Pessoais)
-    - Tipos de conta: "Somente contas Microsoft pessoais"
-    - URI de redirecionamento: plataforma "Aplicativo de página única (SPA)"
-      e o endereço EXATO do passo 1.5, com a barra final:
-      https://SEU-USUARIO.github.io/financas/
-    - Registrar
- 3. Copie o "ID do aplicativo (cliente)" na página Visão geral.
- 4. Permissões de API: o app solicita "Files.ReadWrite.AppFolder" no primeiro login
-    (acesso SOMENTE à pasta do próprio app, não aos demais arquivos do OneDrive).
-
-ETAPA 3 – CONECTAR
- 1. Abra https://SEU-USUARIO.github.io/financas/
- 2. Clique em "☁ Configurar sincronização", cole o ID do aplicativo e clique em Salvar
- 3. Clique em "Entrar com a conta Microsoft" e aceite a permissão
- 4. Primeiro aparelho: clique em "⬆ Importar backup" e escolha seu último .json
- 5. Demais aparelhos (outro PC, celular): abra o mesmo endereço, cole o mesmo ID e entre.
-    Os dados do OneDrive são carregados automaticamente.
-
-CELULAR: abra o endereço no Chrome (Android) ou Safari (iPhone) e use
-"Adicionar à tela inicial" para ter o ícone como um aplicativo.
-
-OBSERVAÇÕES
- - Cada alteração é salva no aparelho e enviada ao OneDrive em ~2 segundos.
- - Sem internet, o app continua funcionando e envia as alterações ao reconectar.
- - Se o mesmo dado for alterado em dois aparelhos sem sincronizar, o app pergunta
-   qual versão manter.
- - Por segurança da Microsoft, o login de apps web dura até 24 h; depois disso o app
-   reconecta sozinho ao abrir (normalmente sem pedir senha).
- - Continue exportando um backup (.json) mensalmente como cópia extra.
+Como atualizar no GitHub
+1. No app atual, exporte um backup (JSON).
+2. No repositório do GitHub: Add file > Upload files > envie index.html (e, se quiser, manifest.json e os ícones) > Commit changes.
+3. Aguarde de 1 a 2 minutos (aba Actions verde) e abra o app com Ctrl+F5. No celular, feche e reabra o app.
+4. Confira no rodapé: "versão 2027.2".

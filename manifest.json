@@ -1,12 +1,11 @@
 {
- "name": "Controle de Pagamentos",
+ "name": "Controle Financeiro",
  "short_name": "Finanças",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
- "background_color": "#f4f6f9",
+ "background_color": "#ffffff",
  "theme_color": "#1e4fa3",
- "lang": "pt-BR",
  "icons": [
   {
    "src": "icon-192.png",
@@ -16,8 +15,7 @@
   {
    "src": "icon-512.png",
    "sizes": "512x512",
-   "type": "image/png",
-   "purpose": "any maskable"
+   "type": "image/png"
   }
  ]
 }
